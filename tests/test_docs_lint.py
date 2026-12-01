@@ -137,7 +137,7 @@ def test_issues_and_tables(tmp_path):
     res = docs_lint.check(node)
     got = sorted((f.file.rsplit("/", 1)[-1], f.code, f.arg.split("@")[0]) for f in res.failures)
     assert got == [
-        ("MOD-2 — взята.md", "depends_type", "[[Этап 1. Начало]]"),
+        ("MOD-2 — взята.md", "claim_unread", ""), ("MOD-2 — взята.md", "depends_type", "[[Этап 1. Начало]]"),
         ("MOD-2 — взята.md", "need", "assignee"), ("MOD-2 — взята.md", "need", "claimed"),
         ("MOD-2 — взята.md", "touches_missing", "mod/nowhere/"),
         ("MOD-3 — закрыта.md", "issue_closed_place", "done"),
@@ -146,3 +146,34 @@ def test_issues_and_tables(tmp_path):
         ("Про что.md", "adr_name", ""), ("Про что.md", "need", "superseded_by"),
         ("Про что.md", "table_cells", ""),
     ]
+
+
+
+def test_claim_links_read(tmp_path):
+    """A claimed issue: its body links a concept or a code document — what was read before the work."""
+    node = vault(tmp_path)
+    t = node / "docs" / "план" / "задачи"
+    head = ('kind: task\ncomponent: MOD\nepic: "[[Этап 1. Начало]]"\ndate: 2026-12-01\nstatus: in-progress\n'
+            'assignee: a\nclaimed: 2026-12-01\n')
+    doc(t / "MOD-2 — без.md", "issue", "# x\n\n## Ход\n\n- взята, [[Этап 1. Начало]]\n", head)
+    doc(t / "MOD-3 — с.md", "issue", "# x\n\n## Ход\n\n- прочитано: [[a]]\n", head)
+    res = docs_lint.check(node)
+    assert [f.file.rsplit("/", 1)[-1] for f in res.failures if f.code == "claim_unread"] == ["MOD-2 — без.md"]
+
+
+def test_adr_unplaced(tmp_path):
+    """An accepted ADR no concept, procedure or agent rule names — a note; a link from a code document or the
+    number in CLAUDE.md / AGENTS.md / a skill places it."""
+    node = vault(tmp_path)
+    mod = node / "mod"
+
+    def unplaced():
+        return [f.file for f in docs_lint.check(node).findings if f.code == "adr_unplaced"]
+
+    assert unplaced() == ["docs/решения/ADR-0001 — да.md"]  # the epic and a code comment do not count
+    write(node / "AGENTS.md", "По ADR-0001 — так.\n")
+    assert unplaced() == []
+    (node / "AGENTS.md").unlink()
+    doc(mod / "docs" / "код" / "a.md", "code", "# A\n\nСм. `common/a.txt`, [[ADR-0001 — да]].\n",
+        'paths: ["common/a.txt"]\n')
+    assert unplaced() == []

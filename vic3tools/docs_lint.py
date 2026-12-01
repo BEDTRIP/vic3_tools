@@ -10,7 +10,8 @@ What is checked (the methodology's «Проверка (docs lint)»): headers (k
 tracker statuses, ADR), Obsidian and Markdown links, anchors, ambiguous names, table rows against their header,
 concepts (``explanation``) on the map with their core section, ``status`` of a concept against its «Открыто», issues
 (task and bug: key of the component, statuses and the keys they need, ``touches``, ``depends``, open vs history, stale
-claims, overlapping ``touches``, size), ADR (accepted / superseded), ``paths`` and ``verified``, mentions as text (ADR
+claims, overlapping ``touches``, size, a claimed issue links what was read), ADR (accepted / superseded, an accepted
+one no concept, procedure or agent rule names), ``paths`` and ``verified``, mentions as text (ADR
 numbers, issue keys, epic names, paths to documents, concept names — ``--fix`` makes them links), code paths in
 backticks, ADR numbers, issue keys and document paths in code comments, code no document's ``paths`` covers.
 History — only links and anchors.
@@ -52,6 +53,9 @@ ISSUE_NEED = {("task", "blocked"): "question", ("task", "review"): "question", (
               ("bug", "blocked"): "question", ("bug", "fixed"): "fixed_in", ("bug", "verified"): "verified_by",
               ("bug", "duplicate"): "duplicate_of", ("bug", "wontfix"): "adr"}
 CLAIM_HOURS = 24  # a claim with no commits longer than this is free (the methodology's default — a day)
+# where an accepted ADR's rule is looked for: these documents link it, or agent rules name its number
+PLACES = {"explanation", "how-to", "reference", "code"}
+READ = {"explanation", "code"}  # what a claimed issue's first «Ход» line links: a concept or a code document
 SIZE_KB = {"epic": 10, "issue": 8}  # working files grown past this hold what is not theirs
 ADR_ID = re.compile(r"^(ADR-\d{4})\b")
 ISSUE_ID = re.compile(r"^([A-Z][A-Z0-9]*-\d+)\b")
@@ -553,6 +557,8 @@ class Checker:
             for k in ("assignee", "claimed"):
                 if not fm.get(k):
                     self.add(repo, rel, "need", k, type=f"issue {st}")
+            if not self._links_read(key):
+                self.add(repo, rel, "claim_unread")
         need = ISSUE_NEED.get((kind, st))
         if need and not fm.get(need):
             self.add(repo, rel, "need", need, type=f"{kind} {st}")
@@ -572,6 +578,29 @@ class Checker:
             if not _exists(self.v.root, p):
                 self.add(repo, rel, "touches_missing", p)
         self.issues.append((repo, rel, key, fm))
+
+    def _links_read(self, key: str) -> bool:
+        """The body links a concept or a code document: what the one who took the issue read."""
+        for t, _ in LINK.findall(CODE.sub("", strip_fm(self.v.text(key))[0])):
+            hit = self.v.pick(self.v.resolve(t.replace("\\", "").strip()), key)
+            if hit and self.fm.get(hit[0], {}).get("type") in READ:
+                return True
+        return False
+
+    @property
+    def rules_text(self) -> str:
+        """Agent rules of every repo: CLAUDE.md, AGENTS.md, skills — where an agent looks an ADR's rule up."""
+        if not hasattr(self, "_rules"):
+            parts = []
+            for k, f in self.v.files.items():
+                name = k.rsplit("/", 1)[-1]
+                if name in ("claude.md", "agents.md") or (k.endswith(".md") and "/skills/" in "/" + k):
+                    try:
+                        parts.append(f.read_text(encoding="utf-8", errors="replace"))
+                    except OSError:
+                        pass
+            self._rules = "\n".join(parts)
+        return self._rules
 
     def _issues_overall(self) -> None:
         """Notes the cleanup fixes, not the author of a commit: stale claims, overlapping ``touches``."""
@@ -777,6 +806,17 @@ class Checker:
                     or (mp and rel == mp) or self.fm.get(k, {}).get("generated") or self.agent(k):
                 continue
             self.add(repo, rel, "orphan", note=True)
+        # accepted ADR whose rule reached no place where it is looked for (a member alone does not see the node)
+        for k, rel in ([] if self.standalone and repo.get("node") else mine.items()):
+            fm = self.fm.get(k, {})
+            if fm.get("type") != "adr" or fm.get("status") != "accepted" or matches(rel, hist):
+                continue
+            m = ADR_ID.match(Path(rel).stem)
+            if any(self.fm.get(s, {}).get("type") in PLACES for s in self.incoming.get(k, ())):
+                continue
+            if m and re.search(rf"(?<![\w\-]){m.group(1)}(?!\d)", self.rules_text):
+                continue
+            self.add(repo, rel, "adr_unplaced", note=True)
         seen: dict[str, list[str]] = {}
         for rel in mine.values():
             seen.setdefault(Path(rel).stem.lower(), []).append(rel)
