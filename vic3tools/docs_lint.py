@@ -333,7 +333,7 @@ def _touch_paths(fm: dict) -> list[str]:
 
 def _exists(root: Path, p: str) -> bool:
     if _is_glob(p):
-        head = re.split(r"[*?\[]", p, 1)[0].rsplit("/", 1)[0]
+        head = re.split(r"[*?\[]", p, maxsplit=1)[0].rsplit("/", 1)[0]
         return (root / head).exists()
     return (root / p.rstrip("/")).exists()
 
@@ -612,9 +612,9 @@ class Checker:
                 now = now or time.time()
                 if now - int(last) > CLAIM_HOURS * 3600:
                     self.add(r, rel, "claim_stale", fm.get("assignee", ""), note=True, hours=CLAIM_HOURS)
-        for i, (r, rel, k, fm) in enumerate(live):
+        for i, (r, rel, _k, fm) in enumerate(live):
             mine = listval(fm.get("touches"))
-            for r2, rel2, k2, fm2 in live[i + 1:]:
+            for _r2, rel2, _k2, fm2 in live[i + 1:]:
                 if any(_overlap(a, b) for a in mine for b in listval(fm2.get("touches"))):
                     self.add(r, rel, "touches_overlap", Path(rel2).stem, note=True)
 

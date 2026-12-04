@@ -219,8 +219,9 @@ mcp = FastMCP(
     "vic3-pc",
     instructions="The user's Windows PC with Victoria 3. Questions about game and mod files: v3(args) -- the "
                  "same `v3` commands as on the PC (def, refs, loc, outline, winner, gui resolve/fit/render, lint, "
-                 "save, log...), read-only. Images on the PC's GPU: comfy_status / comfy_models / comfy_get / comfy_save_workflow / comfy_fetch / comfy "
-                 "(ComfyUI; shuts the sandbox VM down -- they share the GPU). GUI test bench: v3(['bench','start']) then v3(['bench','shot',name,"
+                 "save, log...), read-only. Images on the PC's GPU: comfy_status / comfy_models / comfy_get / "
+                 "comfy_save_workflow / comfy_fetch / comfy (ComfyUI; shuts the sandbox VM down -- they share "
+                 "the GPU). GUI test bench: v3(['bench','start']) then v3(['bench','shot',name,"
                  "'--crop',...]) after each push+sync -> get_image('bench/<step>/<name>_crop.png'). Runs: "
                  "checkout(branch) -> sync_mod() -> start_run(...) -> run_status(id) until finished -> read_text / "
                  "grep / get_image on runs/<id>/... and docs/... . See the project's skill vic3-sandbox.",
