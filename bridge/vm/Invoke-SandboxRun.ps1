@@ -196,23 +196,37 @@ try {
     Invoke-Command -Session $session -ScriptBlock { param($p, $j) [IO.File]::WriteAllText($p, $j, (New-Object Text.UTF8Encoding $false)) } `
         -ArgumentList (Join-Path $GuestDocs "content_load.json"), $json
 
-    # the host's game settings (interface scale, language, autosaves: the run scripts click at places measured on
-    # the host and read half-yearly autosaves; the renderer -- Vulkan works through GPU-P too) and key bindings
-    $settings = Get-Content (Join-Path $HostDocs "pdx_settings.json") -Raw -Encoding UTF8
-    # screen steps (-Shots, -Countries, ui: commands, a vic3_ui.ps1 step) click at points measured at scale 1 and only the
-    # run's own flow follows the scale (r1016_sc13 at 1.3: menu, lobby, game, date fine; the cards and budget tabs missed)
-    # -- scale 1 for them unless -GuiScale is given
-    if ($ParamsJson -like "*.json" -and (Test-Path -LiteralPath $ParamsJson)) { $ParamsJson = Get-Content -LiteralPath $ParamsJson -Raw -Encoding UTF8 }
-    $pj = $ParamsJson | ConvertFrom-Json
-    if (-not $GuiScale -and ($Script -eq "vic3_ui.ps1" -or $pj.Shots -or $pj.Countries -or "$($pj.Commands)" -match 'ui:')) { $GuiScale = "1" }
-    if ($GuiScale) { $settings = $settings -replace '("GUI":\s*\{[^}]*?"scale":\s*")[^"]*"', "`${1}$GuiScale`"" }
-    if ($Language) { $settings = $settings -replace '("language":\s*")[^"]*"', "`${1}$Language`"" }
-    if ($Theme) { $settings = $settings -replace '("selected_ui_skin_theme":\s*")[^"]*"', "`${1}$Theme`""; Say "settings: theme $Theme" }
-    if ($GuiScale -or $Language) { Say "settings: scale $(if ($GuiScale) { $GuiScale } else { 'as host' }), language $(if ($Language) { $Language } else { 'as host' })" }
-    Invoke-Command -Session $session -ScriptBlock { param($p, $j) [IO.File]::WriteAllText($p, $j, (New-Object Text.UTF8Encoding $false)) } `
-        -ArgumentList (Join-Path $GuestDocs "pdx_settings.json"), $settings
-    if (Test-Path (Join-Path $HostDocs "user_bindings")) {
-        Copy-Item (Join-Path $HostDocs "user_bindings") $GuestDocs -Recurse -Force -ToSession $session
+    if (-not $WithGame) {
+        # the host's game settings (interface scale, language, autosaves: the run scripts click at places measured on
+        # the host and read half-yearly autosaves; the renderer -- Vulkan works through GPU-P too) and key bindings
+        $settings = Get-Content (Join-Path $HostDocs "pdx_settings.json") -Raw -Encoding UTF8
+        # screen steps (-Shots, -Countries, ui: commands, a vic3_ui.ps1 step) click at points measured at scale 1 and only the
+        # run's own flow follows the scale (r1016_sc13 at 1.3: menu, lobby, game, date fine; the cards and budget tabs missed)
+        # -- scale 1 for them unless -GuiScale is given
+        if ($ParamsJson -like "*.json" -and (Test-Path -LiteralPath $ParamsJson)) { $ParamsJson = Get-Content -LiteralPath $ParamsJson -Raw -Encoding UTF8 }
+        $pj = $ParamsJson | ConvertFrom-Json
+        if (-not $GuiScale -and ($Script -eq "vic3_ui.ps1" -or $pj.Shots -or $pj.Countries -or "$($pj.Commands)" -match 'ui:')) { $GuiScale = "1" }
+        if ($GuiScale -or $Language -or $Theme) {
+            $obj = $settings | ConvertFrom-Json
+            if ($GuiScale) {
+                if (-not $obj.GUI) { $obj | Add-Member NoteProperty GUI ([pscustomobject]@{}) -Force }
+                $obj.GUI | Add-Member NoteProperty scale $GuiScale -Force
+            }
+            foreach ($entry in @{language=$Language; selected_ui_skin_theme=$Theme}.GetEnumerator()) {
+                if (-not $entry.Value) { continue }
+                # Preserve the section used by this version of the game.
+                $section = $obj.PSObject.Properties | Where-Object { $_.Value -and $_.Value.PSObject.Properties[$entry.Key] } | Select-Object -First 1
+                $target = if ($section) { $section.Value } else { $obj }
+                $target | Add-Member NoteProperty $entry.Key $entry.Value -Force
+            }
+            $settings = $obj | ConvertTo-Json -Depth 100
+        }
+        if ($GuiScale -or $Language) { Say "settings: scale $(if ($GuiScale) { $GuiScale } else { 'as host' }), language $(if ($Language) { $Language } else { 'as host' })" }
+        Invoke-Command -Session $session -ScriptBlock { param($p, $j) [IO.File]::WriteAllText($p, $j, (New-Object Text.UTF8Encoding $false)) } `
+            -ArgumentList (Join-Path $GuestDocs "pdx_settings.json"), $settings
+        if (Test-Path (Join-Path $HostDocs "user_bindings")) {
+            Copy-Item (Join-Path $HostDocs "user_bindings") $GuestDocs -Recurse -Force -ToSession $session
+        }
     }
 
     # 4. start save

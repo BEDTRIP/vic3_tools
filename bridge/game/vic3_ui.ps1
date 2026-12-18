@@ -32,6 +32,7 @@ $Docs = Join-Path $env:USERPROFILE "Documents\Paradox Interactive\Victoria 3"
 $Logs = Join-Path $Docs "logs"
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $t0f = Join-Path $OutDir "t0.txt"
+if (-not (Test-Path $t0f)) { $t0f = Join-Path $Docs "bench_t0.txt" }
 $t0 = if (Test-Path $t0f) { [datetime]::Parse((Get-Content $t0f -Raw).Trim(), $null, [Globalization.DateTimeStyles]::RoundtripKind) } else { (Get-Date).AddHours(-3) }
 
 . (Join-Path $PSScriptRoot "vic3_ui_lib.ps1")
@@ -211,7 +212,7 @@ foreach ($step in ($Do -split ';' | ForEach-Object { $_.Trim() } | Where-Object 
                 Shot-Region $p ($name + "_popgroup_$row.png") 0 0 640 1440
             }
         }
-        "close"   { Close-And-Collect }
+        "close"   { Close-And-Collect; Remove-Item (Join-Path $Docs "bench_t0.txt") -ErrorAction SilentlyContinue }
         default   { Log "unknown step '$step'" }
     }
 }

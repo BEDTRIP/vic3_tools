@@ -70,6 +70,7 @@ Parameters:
 #>
 param(
     [int]$RunMinutes = 5,
+    [ValidateRange(1,600)][int]$StallSec = 32,
     [int]$LoadWaitSec = 400,
     [int]$Autosaves = 0,
     [string]$AiTag = "all",
@@ -114,7 +115,7 @@ if ($StartSave) {
     if (-not (Test-Path $src)) { throw "no save $src" }
     Copy-Item $src (Join-Path $Saves "sandbox_start.v3") -Force
     $cg = Join-Path $Docs "continue_game.json"
-    $j = Get-Content $cg -Raw -Encoding UTF8 | ConvertFrom-Json
+    $j = if (Test-Path $cg) { Get-Content $cg -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{title=""} }
     $prevTitle = $j.title
     $j.title = "sandbox_start"
     [IO.File]::WriteAllText($cg, ($j | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
@@ -140,7 +141,7 @@ function Sit-Heir($p) {
     Click-Window $p 0.13 0.981 "bl"; Start-Sleep 5
     $p = Get-Game
     if (-not $p) { return $false }
-    if (-not (Is-Advancing $p 16)) { Send-Key 0x20 0x39 }
+    if (-not (Is-Advancing $p $StallSec)) { Send-Key 0x20 0x39 }
     if (-not (Get-Command Hook-FindHeir -ErrorAction SilentlyContinue)) { Log "game over: no Hook-FindHeir - stopping"; return $false }
     $until = (Get-Date).AddMinutes(3)
     while ((Get-Date) -lt $until) {
@@ -148,11 +149,18 @@ function Sit-Heir($p) {
         $found = Hook-FindHeir $Tag  # @(heir tag, its name) or $null
         if (-not $found) { continue }
         $heir = $found[0]; $name = $found[1]
-        Console-Cmd (Get-Game) "tag $heir"; Start-Sleep 5
+        Console-Cmd (Get-Game) "observe"
+        Start-Sleep 2; Save-DebugParts
+        Console-Cmd (Get-Game) "tag $heir"
+        Start-Sleep 2; Save-DebugParts
+        if ($AiTag -eq $Tag) {
+            $script:AiTag = $heir
+            Console-Cmd (Get-Game) "enable_ai $heir"
+        }
         Log "the heir of $($Tag): $heir ($name) - playing it, the run goes on"
         $script:Tag = $heir
         $p = Get-Game; Focus-Game $p
-        if (-not (Is-Advancing $p 16)) { Send-Key 0x20 0x39 }
+        if (-not (Is-Advancing $p $StallSec)) { Send-Key 0x20 0x39 }
         return $true
     }
     Log "game over: no heir of $Tag in the log in 3 min - stopping"
@@ -223,72 +231,76 @@ foreach ($c in ($Commands -split ';' | ForEach-Object { $_.Trim() } | Where-Obje
 
 # -Observe: nobody plays from here (after the project's commands: a console event may need a played country); the view is -Tag's country
 if ($Observe) { Observe-Country $p $Tag; $p = Get-Game; Shot $p "01c_observe.png" }
-# speed 5, unpause; verify by the date on screen, toggle pause once more if it stands
-Focus-Game $p
-Send-Key 0x35 0x06
-Send-Key 0x20 0x39
-$ok = Is-Advancing $p 24
-if (-not $ok) { Send-Key 0x20 0x39; $ok = Is-Advancing $p 24 }
-Log ("advancing: " + $ok)
-if (-not $ok) { Shot $p "02_not_running.png"; Log "the game does not advance - stopping"; }
-else {
-    Log "running for $RunMinutes min (autosaves wanted: $Autosaves)"
-    # SW_MINIMIZE; Is-Advancing raises the window, so the date is not checked until the end
-    if ($Minimized) { [W]::ShowWindow($p.MainWindowHandle, 6) | Out-Null; Log "the game window is minimized" }
-    $since = Get-Date
-    $autoSeen = New-Object 'System.Collections.Generic.HashSet[long]'
-    # -RunMinutes counts the minutes the game ran (the user, 10.10: watching, the user pauses, switches countries and comes
-    # back -- that time is not the run's); the wall clock's limit -- RunMinutes + 60
-    $ranSec = 0
-    $wallEnd = (Get-Date).AddMinutes($RunMinutes + 60)
-    $userMode = $false
-    while ($ranSec -lt $RunMinutes * 60 -and (Get-Date) -lt $wallEnd) {
-        # every 2 s: the game keeps 5 parts of ~512 KB and fills one in 2-4 s with the fork's logs -- at 15 s whole
-        # parts were lost (r1012_200620: 6-19 October 1850, about 40 months with lines missing)
-        for ($k = 0; $k -lt 30; $k++) { Start-Sleep 2; Save-DebugParts }
-        if ($Autosaves -gt 0) {
-            # Count distinct write times, not files: the game keeps five rotating
-            # autosave files, so a file count never got past 5 (3.10, night G).
-            Get-ChildItem (Join-Path $Docs "save games") -Filter "autosave*.v3" | Where-Object { $_.LastWriteTime -gt $since -and $_.Name -ne "autosave_exit.v3" } | ForEach-Object { [void]$autoSeen.Add($_.LastWriteTime.Ticks) }
-            $n = $autoSeen.Count
-            Log "new autosaves: $n"
-            if ($n -ge $Autosaves) { Start-Sleep 20; break }
+if ($RunMinutes -gt 0) {
+    # speed 5, unpause; verify by the date on screen, toggle pause once more if it stands
+    Focus-Game $p
+    Send-Key 0x35 0x06
+    Send-Key 0x20 0x39
+    $ok = Is-Advancing $p $StallSec
+    if (-not $ok) { Send-Key 0x20 0x39; $ok = Is-Advancing $p $StallSec }
+    Log ("advancing: " + $ok)
+    if (-not $ok) { Shot $p "02_not_running.png"; Log "the game does not advance - stopping"; }
+    else {
+        Log "running for $RunMinutes min (autosaves wanted: $Autosaves)"
+        # SW_MINIMIZE; Is-Advancing raises the window, so the date is not checked until the end
+        if ($Minimized) { [W]::ShowWindow($p.MainWindowHandle, 6) | Out-Null; Log "the game window is minimized" }
+        $since = Get-Date
+        $autoSeen = New-Object 'System.Collections.Generic.HashSet[long]'
+        # -RunMinutes counts the minutes the game ran (the user, 10.10: watching, the user pauses, switches countries and comes
+        # back -- that time is not the run's); the wall clock's limit -- RunMinutes + 60
+        $ranSec = 0
+        $wallEnd = (Get-Date).AddMinutes($RunMinutes + 60)
+        $userMode = $false
+        while ($ranSec -lt $RunMinutes * 60 -and (Get-Date) -lt $wallEnd) {
+            # every 2 s: the game keeps 5 parts of ~512 KB and fills one in 2-4 s with the fork's logs -- at 15 s whole
+            # parts were lost (r1012_200620: 6-19 October 1850, about 40 months with lines missing)
+            for ($k = 0; $k -lt 30; $k++) { Start-Sleep 2; Save-DebugParts }
+            if ($Autosaves -gt 0) {
+                # Count distinct write times, not files: the game keeps five rotating
+                # autosave files, so a file count never got past 5 (3.10, night G).
+                Get-ChildItem (Join-Path $Docs "save games") -Filter "autosave*.v3" | Where-Object { $_.LastWriteTime -gt $since -and $_.Name -ne "autosave_exit.v3" } | ForEach-Object { [void]$autoSeen.Add($_.LastWriteTime.Ticks) }
+                $n = $autoSeen.Count
+                Log "new autosaves: $n"
+                if ($n -ge $Autosaves) { Start-Sleep 20; break }
+            }
+            if (-not (Get-Game)) { Log "the game exited"; break }
+            $p = Get-Game
+            if ($Minimized) { Log "minimized"; continue }
+            # the user touched the PC in the last 3 min: hands off -- nothing pressed, no panel closed, the date read without
+            # raising the game; a standing date is the user's pause, not counted and not undone
+            $ago = User-InputAgo
+            if ($ago -ge 0 -and $ago -lt 180000) {
+                if (-not $userMode) { $userMode = $true; Log "the user is watching - hands off" }
+                if (Is-AdvancingPassive $p $StallSec) { $ranSec += 60; Log ("advancing (the user is watching), ran {0:N0} of {1} min" -f ($ranSec / 60), $RunMinutes) }
+                else { Log "paused by the user - not counted" }
+                continue
+            }
+            if ($userMode) { $userMode = $false; Log "the user has been away 3 min - the run goes on" }
+            $moving = Is-Advancing $p $StallSec
+            if (-not $moving -and (Is-Screen $p "gameover")) {
+                # the player's country is gone (ADR-0209): observer mode, the project's hook finds the heir, sit down as it
+                if (-not (Sit-Heir $p)) { break }
+                continue
+            }
+            if (-not $moving) {
+                if (Is-Screen $p "escmenu") { Send-Key 0x1B 0x01; Start-Sleep 2 }
+                Log "date stands - unpausing"
+                Shot $p ("stall_" + (Get-Date -Format "HHmmss") + ".png")
+                if (Is-Screen $p "console") { Log "the console is open"; Close-Console $p | Out-Null }
+                Send-Key 0x20 0x39
+                if (-not (Is-Advancing $p $StallSec)) { Send-Key 0x20 0x39; Log "still standing after a toggle" }
+                else { $ranSec += 60 }
+            } else { $ranSec += 60; Log ("advancing, ran {0:N0} of {1} min" -f ($ranSec / 60), $RunMinutes) }
         }
-        if (-not (Get-Game)) { Log "the game exited"; break }
         $p = Get-Game
-        if ($Minimized) { Log "minimized"; continue }
-        # the user touched the PC in the last 3 min: hands off -- nothing pressed, no panel closed, the date read without
-        # raising the game; a standing date is the user's pause, not counted and not undone
-        $ago = User-InputAgo
-        if ($ago -ge 0 -and $ago -lt 180000) {
-            if (-not $userMode) { $userMode = $true; Log "the user is watching - hands off" }
-            if (Is-AdvancingPassive $p 16) { $ranSec += 60; Log ("advancing (the user is watching), ran {0:N0} of {1} min" -f ($ranSec / 60), $RunMinutes) }
-            else { Log "paused by the user - not counted" }
-            continue
-        }
-        if ($userMode) { $userMode = $false; Log "the user has been away 3 min - the run goes on" }
-        if (-not (Is-Advancing $p 16) -and (Is-Screen $p "gameover")) {
-            # the player's country is gone (ADR-0209): observer mode, the project's hook finds the heir, sit down as it
-            if (-not (Sit-Heir $p)) { break }
-            continue
-        }
-        if (-not (Is-Advancing $p 16)) {
-            Log "date stands - unpausing"
-            Shot $p ("stall_" + (Get-Date -Format "HHmmss") + ".png")
-            if (Is-Screen $p "console") { Log "the console is open"; Close-Console $p | Out-Null }
-            Send-Key 0x20 0x39
-            if (-not (Is-Advancing $p 16)) { Send-Key 0x20 0x39; Log "still standing after a toggle" }
-            else { $ranSec += 60 }
-        } else { $ranSec += 60; Log ("advancing, ran {0:N0} of {1} min" -f ($ranSec / 60), $RunMinutes) }
-    }
-    $p = Get-Game
-    if ($p -and $Minimized) { [W]::ShowWindow($p.MainWindowHandle, 9) | Out-Null; Start-Sleep 3; Raise-Game $p | Out-Null; Log "the game window is restored" }
-    if ($p) {
-        # pause at once, even if the user is at the PC (the user, 5.10); the screens after it wait for the user
-        Pause-Now $p; $script:WantPaused = $true; Start-Sleep 3; Shot $p "03_end.png"
-        foreach ($c in $EndCommands) {
-            if ($c.StartsWith("ui:")) { & (Join-Path $PSScriptRoot "vic3_ui.ps1") -OutDir $OutDir -Do $c.Substring(3) }
-            else { Console-Cmd $p $c; Start-Sleep 10; Log "console (end): $c" }
+        if ($p -and $Minimized) { [W]::ShowWindow($p.MainWindowHandle, 9) | Out-Null; Start-Sleep 3; Raise-Game $p | Out-Null; Log "the game window is restored" }
+        if ($p) {
+            # pause at once, even if the user is at the PC (the user, 5.10); the screens after it wait for the user
+            Pause-Now $p; $script:WantPaused = $true; Start-Sleep 3; Shot $p "03_end.png"
+            foreach ($c in $EndCommands) {
+                if ($c.StartsWith("ui:")) { & (Join-Path $PSScriptRoot "vic3_ui.ps1") -OutDir $OutDir -Do $c.Substring(3) }
+                else { Console-Cmd $p $c; Start-Sleep 10; Log "console (end): $c" }
+            }
         }
     }
 }
@@ -314,6 +326,7 @@ if ($KeepOpen -and (Get-Game)) {
     # the game stays paused for vic3_ui.ps1 (tooltips, other countries); logs are
     # gathered when that script closes it ("close")
     Set-Content (Join-Path $OutDir "t0.txt") $t0.ToString("o")
+    Set-Content (Join-Path $Docs "bench_t0.txt") $t0.ToString("o")
     Log "kept open (paused)"
 } else {
     Close-And-Collect

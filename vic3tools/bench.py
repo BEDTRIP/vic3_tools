@@ -209,3 +209,73 @@ def diff(a: Path, b: Path, crop: str | None = None, out: Path | None = None, tol
     if bb:
         bb = (bb[0] + bx[0], bb[1] + bx[1], bb[2] + bx[0], bb[3] + bx[1])
     return Diff(changed, bb, img)
+
+
+def log_summary(out: Path) -> dict:
+    """Count repeated diagnostics across current and rotated logs, ignoring time stamps."""
+    import re
+    from collections import Counter
+
+    result = {}
+    for kind in ("gui", "error"):
+        files = [p for p in out.glob(f"{kind}*.log") if re.fullmatch(fr"{kind}(?:\.\d+)?\.log", p.name)]
+        counts = Counter()
+        for path in files:
+            with path.open(encoding="utf-8-sig", errors="replace") as stream:
+                for line in stream:
+                    msg = re.sub(r"^\[[\d:.]+\]\s*", "", line).strip()
+                    if msg:
+                        counts[msg[:500]] += 1
+        result[kind + ".log"] = dict(files=len(files), lines=sum(counts.values()), top=counts.most_common(10))
+    return result
+
+
+def matrix(cfg, mods, langs, themes, scales, steps, save="", tag="SWI", crop=None):
+    """One paused session per cell. Preserve the report even when a step fails."""
+    from itertools import product
+
+    Image, _ = _pil()
+    from PIL import ImageDraw
+
+    root = bench_dir() / datetime.datetime.now().strftime("matrix_%Y%m%d_%H%M%S_%f")
+    root.mkdir()
+    cells = []
+    for lang, theme, scale in product(langs, themes, scales):
+        cell = dict(label=f"{lang} / {theme} / x{scale}", shots={}, errors=[])
+        cells.append(cell)
+        try:
+            first = start(cfg, mods, save, tag, scale=scale, language=lang, theme=theme)
+            if first.code:
+                cell["errors"].append(first.log or "start failed")
+            else:
+                view = step(cfg, steps, "views")
+                cell["shots"] = {p.stem: str(p) for p in view.shots}
+                if view.code or not view.shots:
+                    cell["errors"].append(view.log or "missing screenshots")
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            cell["errors"].append(str(exc))
+        finally:
+            last = stop(cfg)
+            cell["logs"] = log_summary(last.out)
+            cell["out"] = str(last.out)
+            if last.code:
+                cell["errors"].append(last.log or "stop failed")
+            (root / "report.json").write_text(json.dumps(cells, indent=2, ensure_ascii=False), encoding="utf-8")
+        if last.code:
+            break
+
+    rows = sorted({key for cell in cells for key in cell["shots"]}) or ["no shots"]
+    sheet = Image.new("RGB", (480 * len(cells), 300 * len(rows)), "#20242b")
+    draw = ImageDraw.Draw(sheet)
+    for col, cell in enumerate(cells):
+        for row, key in enumerate(rows):
+            x, y = col * 480, row * 300
+            src = cell["shots"].get(key)
+            draw.text((x + 6, y + 5), f"{cell['label']}    {key}", fill="white" if src else "orange")
+            if src:
+                with Image.open(src) as im:
+                    tile = im.crop(box(im.size, crop))
+                    tile.thumbnail((474, 272))
+                    sheet.paste(tile, (x + 3, y + 24))
+    sheet.save(root / "sheet.png")
+    return root, cells

@@ -53,6 +53,16 @@ def add_parsers(sub, common: argparse.ArgumentParser) -> None:
     b.add_argument("--by-file", action="store_true", help="own time summed by file")
     b.set_defaults(func=cmd_profile)
 
+    b = bsub.add_parser("matrix", parents=[common], help="paused sessions, sheet.png and report.json")
+    b.add_argument("--langs", default="russian,english")
+    b.add_argument("--themes", default="base,ip4,ep2")
+    b.add_argument("--scales", default="1.0,1.3")
+    b.add_argument("--steps", default="shot hud", help="use a unique shot name per view")
+    b.add_argument("--save", default="")
+    b.add_argument("--tag", default="SWI")
+    b.add_argument("--crop")
+    b.set_defaults(func=cmd_matrix)
+
     b = bsub.add_parser("stop", help="close the game in the VM and gather its logs")
     b.set_defaults(func=cmd_stop)
 
@@ -131,4 +141,17 @@ def cmd_profile(args, cfg) -> int:
 
 
 def cmd_stop(args, cfg) -> int:
-    return _report(bench.stop(cfg), False)
+    st = bench.stop(cfg)
+    print(json.dumps(bench.log_summary(st.out), ensure_ascii=False, indent=2))
+    return _report(st, False)
+
+
+def cmd_matrix(args, cfg) -> int:
+    axes = [[v.strip() for v in axis.split(",") if v.strip()]
+            for axis in (args.langs, args.themes, args.scales)]
+    if not all(axes) or any(not 0 < float(s) < float("inf") for s in axes[2]):
+        raise ValueError("matrix needs nonempty axes and positive scales")
+    ms = mod_set(args, cfg)
+    root, cells = bench.matrix(cfg, [m.path for m in ms.mods[1:]], *axes, args.steps, args.save, args.tag, args.crop)
+    print(json.dumps(dict(out=str(root), cells=cells), ensure_ascii=False, indent=2))
+    return int(any(c["errors"] for c in cells))

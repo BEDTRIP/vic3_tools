@@ -346,8 +346,8 @@ $Screens = @{
     # console commands went in while the game was still loading; its halves are (132, 108, 80) and (28, 18, 8)
     # and the date panel at the top right (82, 73, 70): r1005_103836 took a Japanese loading painting for the
     # game -- both halves of the column inside the tolerance; there the panel is (166, 179, 178), the lobby (58, 42, 46)
-    game  = @{ box = @(5, 210, 45, 595); rgb = @(76, 68, 68); tol = 25; box2 = @(5, 595, 45, 980); rgb2 = @(76, 68, 68); tol2 = 25
-               box3 = @(2200, 10, 2540, 60); rgb3 = @(82, 73, 70); tol3 = 20; anchor = "tl"; anchor2 = "tl"; anchor3 = "tr" }
+    game  = @{ box = @(5, 210, 45, 595); rgb = @(76, 68, 68); tol = 37; box2 = @(5, 595, 45, 980); rgb2 = @(76, 68, 68); tol2 = 37
+               box3 = @(2200, 10, 2540, 60); rgb3 = @(82, 73, 70); tol3 = 30; anchor = "tl"; anchor2 = "tl"; anchor3 = "tr" }
     # the open console: its log area is a flat dark grey (45, 50, 52); the map there is (59, 75, 92), the
     # budget panel (63, 64, 58) -- 5.10, screenshots of r1005_042928 and r1005_044523
     # and even (spread 3; a state panel or a dark sea 18..61), with the dark input line below it (26, 29, 30): r1005_110005
@@ -362,16 +362,16 @@ $Screens = @{
     # «Конец игры» (the player's country gone): the bottom row of four dark teal buttons, measured at their text-free
     # left ends -- (23, 35, 32) and (22, 33, 29), flat (r1013_180405 stall_182947: the game (33, 36, 35) / (43, 45, 36),
     # uneven; the lobby (41, 55, 51))
-    gameover = @{ box = @(40, 1398, 110, 1426); rgb = @(23, 35, 32); tol = 8; flat = 6; box2 = @(1295, 1398, 1340, 1426); rgb2 = @(22, 33, 29); tol2 = 8; flat2 = 6
+    gameover = @{ box = @(40, 1398, 110, 1426); rgb = @(23, 35, 32); tol = 22; flat = 6; box2 = @(1295, 1398, 1340, 1426); rgb2 = @(22, 33, 29); tol2 = 22; flat2 = 6
                   anchor = "bl"; anchor2 = "bc" }
     escmenu = @{ box = @(5, 210, 45, 595); rgb = @(27, 26, 21); tol = 10; box2 = @(40, 420, 360, 880); rgb2 = @(39, 34, 29); tol2 = 10
                  anchor = "tl"; anchor2 = "tl" }
 }
 function Is-Screen($p, $name) {
     $sc = $Screens[$name]
-    if (-not (Is-Box $p (Scale-Box $sc.box $sc.anchor) $sc.rgb $sc.tol $sc.flat)) { return $false }
-    if ($sc.box2 -and -not (Is-Box $p (Scale-Box $sc.box2 $sc.anchor2) $sc.rgb2 $sc.tol2 $sc.flat2)) { return $false }
-    if ($sc.box3 -and -not (Is-Box $p (Scale-Box $sc.box3 $sc.anchor3) $sc.rgb3 $sc.tol3)) { return $false }
+    if (-not (Is-Box $p (Scale-Box $sc.box $sc.anchor) $sc.rgb $sc.tol $sc.flat ($name -in "game","gameover"))) { return $false }
+    if ($sc.box2 -and -not (Is-Box $p (Scale-Box $sc.box2 $sc.anchor2) $sc.rgb2 $sc.tol2 $sc.flat2 ($name -in "game","gameover"))) { return $false }
+    if ($sc.box3 -and -not (Is-Box $p (Scale-Box $sc.box3 $sc.anchor3) $sc.rgb3 $sc.tol3 $null ($name -eq "game"))) { return $false }
     return $true
 }
 # A box (x0, y0, x1, y1 of 2560x1440) moved by the interface scale from its anchor.
@@ -380,7 +380,7 @@ function Scale-Box($box, $anchor) {
     return @($a[0], $a[1], $b[0], $b[1])
 }
 # $flat: if set, the box must also be even -- the spread (std) of its brightness at most $flat
-function Is-Box($p, $box, $rgb, $tol, $flat = $null) {
+function Is-Box($p, $box, $rgb, $tol, $flat = $null, $luma = $false) {
     $sc = @{ box = $box; rgb = $rgb; tol = $tol }
     $r = New-Object W+RECT
     [W]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null
@@ -395,7 +395,12 @@ function Is-Box($p, $box, $rgb, $tol, $flat = $null) {
         $c = $bmp.GetPixel($x, $y); $sum[0] += $c.R; $sum[1] += $c.G; $sum[2] += $c.B; $n++
         $l = ($c.R + $c.G + $c.B) / 3.0; $l1 += $l; $l2 += $l * $l } }
     $g.Dispose(); $bmp.Dispose()
-    for ($i = 0; $i -lt 3; $i++) { if ([Math]::Abs($sum[$i] / $n - $sc.rgb[$i]) -gt $sc.tol) { return $false } }
+    # Theme hues vary. Compare luminance for HUD/buttons and retain the spatial checks.
+    if ($luma) {
+        if ([Math]::Abs($l1 / $n - ($rgb[0]+$rgb[1]+$rgb[2])/3.0) -gt $tol) { return $false }
+    } else {
+        for ($i = 0; $i -lt 3; $i++) { if ([Math]::Abs($sum[$i] / $n - $sc.rgb[$i]) -gt $sc.tol) { return $false } }
+    }
     if ($null -ne $flat) { $m = $l1 / $n; if ([Math]::Sqrt([Math]::Max(0, $l2 / $n - $m * $m)) -gt $flat) { return $false } }
     return $true
 }
@@ -443,7 +448,7 @@ function Date-Crop($p) {
 function Is-Advancing($p, $sec) {
     Focus-Game $p
     $a = Date-Crop $p
-    for ($i = 0; $i -lt $sec; $i += 4) { Start-Sleep 4; if ((Date-Crop $p) -ne $a) { return $true } }
+    for ($i = 0; $i -lt $sec; $i += 2) { Start-Sleep 2; if ($t0) { Save-DebugParts }; if ((Date-Crop $p) -ne $a) { return $true } }
     return $false
 }
 
@@ -451,7 +456,7 @@ function Is-Advancing($p, $sec) {
 # as the screen shows it -- with another window over it, it reads as standing.
 function Is-AdvancingPassive($p, $sec) {
     $a = Date-Crop $p
-    for ($i = 0; $i -lt $sec; $i += 4) { Start-Sleep 4; if ((Date-Crop $p) -ne $a) { return $true } }
+    for ($i = 0; $i -lt $sec; $i += 2) { Start-Sleep 2; if ($t0) { Save-DebugParts }; if ((Date-Crop $p) -ne $a) { return $true } }
     return $false
 }
 
