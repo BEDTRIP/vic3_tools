@@ -197,3 +197,20 @@ def as_rel(mod: Mod, path: str | Path) -> str | None:
         return p.resolve().relative_to(mod.path.resolve()).as_posix()
     except ValueError:
         return None
+
+
+def textures(ms, mod: Mod, rel: str) -> list[Report]:
+    """Only literal texture paths. Dynamic bindings and commented examples are ignored."""
+    path = mod.path / rel
+    if not path.is_file():
+        return []
+    roots = [m.path for m in ms.mods]
+    roots.extend(d for m in ms.mods for d in (m.path / "dlc").glob("*") if d.is_dir())
+    pattern = re.compile(r'\btexture\s*=\s*"(gfx/[\w./ -]+\.(?:dds|png))"', re.I)
+    out = []
+    for n, line in enumerate(path.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
+        for match in pattern.finditer(line.partition("#")[0].replace("\\", "/")):
+            key = match[1]
+            if ".." not in Path(key).parts and not any((root / key).is_file() for root in roots):
+                out.append(_r("warning", "texture", f"missing texture: {key}", rel, n, line))
+    return out

@@ -241,7 +241,12 @@ function Click-Window($p, $fx, $fy, $anchor = $null) {
 # A left click with Ctrl held (observer mode: Ctrl + click on a country observes it). Nothing may run between Ctrl down
 # and up: a wait for the user there once pressed Escape with Ctrl held -- Ctrl + Esc opened the Windows Start menu over
 # the game (16.10.2026). So the window is checked first, then Ctrl, the click and Ctrl up in one go.
-function Ctrl-Click-Window($p, $fx, $fy) {
+function Ctrl-Click-Window($p, $fx, $fy, $anchor = $null) {
+    if ($anchor) {
+        $q = Scale-Px ($fx * 2560) ($fy * 1440) $anchor
+        $fx = $q[0] / 2560; $fy = $q[1] / 1440
+        if ($fx -lt 0 -or $fx -gt 1 -or $fy -lt 0 -or $fy -gt 1) { throw "Scaled point outside window" }
+    }
     $r = New-Object W+RECT
     [W]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null
     Assert-Front $p
@@ -478,7 +483,12 @@ function Find-Link($p, $n) {
 }
 
 # Moves the mouse to a point of the window (fraction of its size) without clicking: tooltips.
-function Hover-Window($p, $fx, $fy) {
+function Hover-Window($p, $fx, $fy, $anchor = $null) {
+    if ($anchor) {
+        $q = Scale-Px ($fx * 2560) ($fy * 1440) $anchor
+        $fx = $q[0] / 2560; $fy = $q[1] / 1440
+        if ($fx -lt 0 -or $fx -gt 1 -or $fy -lt 0 -or $fy -gt 1) { throw "Scaled point outside window" }
+    }
     $r = New-Object W+RECT
     [W]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null
     Assert-Front $p
@@ -513,7 +523,12 @@ function Close-And-Collect {
 }
 
 # Mouse wheel at a point of the window: $notches > 0 up, < 0 down (120 per notch).
-function Scroll-Window($p, $fx, $fy, $notches) {
+function Scroll-Window($p, $fx, $fy, $notches, $anchor = $null) {
+    if ($anchor) {
+        $q = Scale-Px ($fx * 2560) ($fy * 1440) $anchor
+        $fx = $q[0] / 2560; $fy = $q[1] / 1440
+        if ($fx -lt 0 -or $fx -gt 1 -or $fy -lt 0 -or $fy -gt 1) { throw "Scaled point outside window" }
+    }
     Hover-Window $p $fx $fy
     Start-Sleep -Milliseconds 150
     $n = [Math]::Abs([int]$notches); $d = if ($notches -lt 0) { -120 } else { 120 }
@@ -606,7 +621,15 @@ function Find-Thumb($p, $xpx, $y0, $y1) {
     return @((($y0 + $top / $ky) / 1440.0), (($y0 + $bot / $ky) / 1440.0))
 }
 # Drag with the left button from one point to another (window fractions), in small steps.
-function Drag-Window($p, $fx, $fy, $tx, $ty) {
+function Drag-Window($p, $fx, $fy, $tx, $ty, $anchor = $null) {
+    if ($anchor) {
+        $q = Scale-Px ($fx * 2560) ($fy * 1440) $anchor
+        $fx = $q[0] / 2560; $fy = $q[1] / 1440
+        $q = Scale-Px ($tx * 2560) ($ty * 1440) $anchor
+        $tx = $q[0] / 2560; $ty = $q[1] / 1440
+        if ($fx -lt 0 -or $fx -gt 1 -or $fy -lt 0 -or $fy -gt 1) { throw "Scaled point outside window" }
+        if ($tx -lt 0 -or $tx -gt 1 -or $ty -lt 0 -or $ty -gt 1) { throw "Scaled drag outside window" }
+    }
     $r = New-Object W+RECT
     [W]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null
     Assert-Front $p
@@ -654,7 +677,12 @@ function Profile-Shift($old, $new) {
 }
 
 # П.15 (the user 4.10: "optimize the script for tokens"): a shot of a region only (pixels of a 2560x1440 window).
-function Shot-Region($p, $name, $x0, $y0, $x1, $y1) {
+function Shot-Region($p, $name, $x0, $y0, $x1, $y1, $anchor = $null) {
+    if ($anchor) {
+        $x0,$y0,$x1,$y1 = Scale-Box @($x0,$y0,$x1,$y1) $anchor
+        $x0 = [Math]::Max(0.0,$x0); $y0 = [Math]::Max(0.0,$y0)
+        $x1 = [Math]::Min(2560.0,$x1); $y1 = [Math]::Min(1440.0,$y1)
+    }
     $r = New-Object W+RECT
     [W]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null
     $kx = ($r.R - $r.L) / 2560.0; $ky = ($r.B - $r.T) / 1440.0

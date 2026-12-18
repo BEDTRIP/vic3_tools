@@ -297,11 +297,14 @@ if ($RunMinutes -gt 0) {
         if ($p) {
             # pause at once, even if the user is at the PC (the user, 5.10); the screens after it wait for the user
             Pause-Now $p; $script:WantPaused = $true; Start-Sleep 3; Shot $p "03_end.png"
-            foreach ($c in $EndCommands) {
-                if ($c.StartsWith("ui:")) { & (Join-Path $PSScriptRoot "vic3_ui.ps1") -OutDir $OutDir -Do $c.Substring(3) }
-                else { Console-Cmd $p $c; Start-Sleep 10; Log "console (end): $c" }
-            }
         }
+    }
+}
+
+if ($EndCommands -and ($p = Get-Game)) {
+    foreach ($c in $EndCommands) {
+        if ($c.StartsWith("ui:")) { & (Join-Path $PSScriptRoot "vic3_ui.ps1") -OutDir $OutDir -Do $c.Substring(3) }
+        else { Console-Cmd $p $c; Start-Sleep 10; Log "console (end): $c" }
     }
 }
 

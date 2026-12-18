@@ -39,7 +39,7 @@ KINDS: dict[str, dict] = {
     # the event window stretches the picture to 1120 px x the text's height: 1.5:1 with a usual text (3:2 fits),
     # 1.85:1 with almost none; the text panel covers the right half -- the subject goes in the left half (bench 17.10)
     "event": dict(size=[1536, 1024], canvas=[1536, 1024], bg="#808080", post=[], models=["qwen21"],
-                  folder="(vanilla_events/ in ComfyUI's input: stills of gfx/event_pictures/*.bk2)", mips=True),
+                  folder="gfx/event_pictures", mips=True),
     "illustration": dict(size=[1108, 300], canvas=[1664, 448], bg="#808080", post=[], models=["qwen21"],
                          folder="gfx/interface/illustrations/top_illus", mips=True),
     "layer": dict(size=[1140, 212], canvas=[1824, 336], bg="#808080", post=["gray"], models=["qwen21", "klein4b"],

@@ -24,3 +24,17 @@ def test_matrix(tmp_path, monkeypatch):
     assert cells[1]["logs"]["gui.log"]["top"] == [("duplicate", 2)]
     assert (root / "report.json").exists()
     assert Image.open(root / "sheet.png").size == (960, 300)
+
+
+def test_busy_guest_not_closed(tmp_path, monkeypatch):
+    monkeypatch.setattr(bench, "bench_dir", lambda: tmp_path)
+    calls = []
+
+    def run(cfg, script, params, *args, name="", **kwargs):
+        calls.append(name)
+        return bench.Step(name, tmp_path, 1, "busy")
+
+    monkeypatch.setattr(bench, "_run", run)
+    root, cells = bench.matrix(None, [], ["english"], ["base"], ["1"], "shot hud")
+    assert calls == ["start"]
+    assert cells[0]["errors"] == ["busy"]

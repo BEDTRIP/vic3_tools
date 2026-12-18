@@ -79,3 +79,36 @@ def write(img, path: Path, mips: bool = True) -> Path:
     tmp.write_bytes(header + body)
     tmp.replace(path)
     return path
+
+
+def texconv():
+    import os
+    import shutil
+
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        exe = Path(local) / "vic3tools/bin/texconv.exe"
+        if exe.is_file():
+            return str(exe)
+    return shutil.which("texconv")
+
+
+def compress(img, dst: Path, fmt: str, mips: bool) -> bool:
+    """Return False only when texconv is absent. Never replace a file on encoder failure."""
+    import subprocess
+    import tempfile
+
+    exe = texconv()
+    if not exe:
+        return False
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dst.parent) as tmp:
+        src = Path(tmp) / "source.png"
+        img.save(src)
+        codec = {"bc7": "BC7_UNORM", "dxt5": "BC3_UNORM"}[fmt]
+        subprocess.run([str(exe), "-f", codec, "-m", "0" if mips else "1", "-o", tmp, str(src)], check=True)
+        result = next(p for p in Path(tmp).iterdir() if p.suffix.lower() == ".dds")
+        info(result)
+        result.replace(dst)
+    return True

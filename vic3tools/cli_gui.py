@@ -60,6 +60,7 @@ def add_parsers(sub, common: argparse.ArgumentParser) -> None:
     g.add_argument("--marks", action="store_true", help="outline the widgets with problems in red")
     g.add_argument("--compare", type=Path, help="a game screenshot to put next to the render")
     g.add_argument("--crop", help="the area of --compare: x0,y0,x1,y1 in fractions or pixels")
+    g.add_argument("--theme", default="base", help="interface skin, e.g. ip4")
     g.set_defaults(func=cmd_render)
 
     g = gsub.add_parser("grid", parents=[common], help="the widget at FILE:LINE drawn for every language × scale "
@@ -75,6 +76,7 @@ def add_parsers(sub, common: argparse.ArgumentParser) -> None:
     g.add_argument("--stub", default="000", help="what [ … ] and $ … $ show as (default 000)")
     g.add_argument("--hide-bound", action="store_true", help="leave out widgets with a bound visible = \"[…]\"")
     g.add_argument("--limit", type=int, default=12, help="problems listed per cell")
+    g.add_argument("--theme", default="base", help="interface skin, e.g. ip4")
     g.set_defaults(func=cmd_grid)
 
     g = gsub.add_parser("names", help="widget names, types and text icons of two mods (or one file in both): shared "
@@ -382,7 +384,8 @@ def cmd_render(args, cfg) -> int:
 
     si = _open(args, cfg)
     try:
-        rd = render.Renderer(si, args.text_lang, args.stub, args.items, args.hide_bound, args.scale, args.marks)
+        rd = render.Renderer(si, args.text_lang, args.stub, args.items, args.hide_bound, args.scale, args.marks,
+                             theme=args.theme)
         nd, name = _subject(args, rd, si)
         if nd is None:
             print(t("def_none", name=args.type_name) if args.type_name else t("gui_need_target"))
@@ -436,7 +439,7 @@ def cmd_grid(args, cfg) -> int:
     si = _open(args, cfg)
     cells: dict[tuple[float, str], tuple] = {}
     try:
-        rd = render.Renderer(si, langs[0], args.stub, args.items, args.hide_bound, marks=True)
+        rd = render.Renderer(si, langs[0], args.stub, args.items, args.hide_bound, marks=True, theme=args.theme)
         nd, name = _subject(args, rd, si)
         if nd is None:
             print(t("def_none", name=args.type_name) if args.type_name else t("gui_need_target"))

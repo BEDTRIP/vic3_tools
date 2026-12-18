@@ -54,6 +54,34 @@ opens the sea region «Южная бухта» — not the mod.
 The project's hooks: `[bench] hooks = '<folder with vic3_hooks.ps1>'` in `vic3tools.toml`. Crop the shots:
 a whole 2560×1440 frame costs ~2k tokens to read; a subagent can read many shots and report only what matters.
 
+Run a full grid on an idle bench (one launch per combination):
+
+```
+v3 bench matrix --langs russian,english --themes base,ip4 --scales 1.0,1.3 --tag SWI --steps "shot hud; key f1; wait 2; shot panel"
+v3 bench start --language english --scale 1.3 --theme ip4
+v3 bench click-text "Budget"
+v3 bench do "hover 0.1 0.2 tl; wait 2; crop tip 0 0 600 400 tl"
+v3 bench stop
+```
+
+Use distinct shot names. Each row of `sheet.png` is one view, each column a session.
+`--save NAME` loads a save and `--crop x0,y0,x1,y1` crops all thumbnails.
+`report.json` records paths, step failures and frequent lines from `gui.log` and `error.log`.
+Check file counts for missing logs. `stop` uses the guest start timestamp and prints the same summary.
+`RunMinutes=0` skips the speed and pause toggles. `-WithGame` preserves guest settings and bindings.
+
+In `do` and matrix steps, `click-text Budget` and `hover-text Budget` require one matching label
+(Windows OCR on the host, ru-RU for Cyrillic, en-US otherwise). Use labels in the displayed language.
+For click, ctrlclick, hover, scroll, drag and crop, append `tl`, `tr`, `bl`, `br` or `bc` to scale from that anchor.
+Drag takes four window fractions. Crop takes four pixels on the 2560×1440 reference frame.
+Browse scales left-panel coordinates automatically. Check project macros separately.
+For offline previews, `v3 gui render FILE:LINE --theme ip4` and `v3 gui grid FILE:LINE --theme ip4`
+look for skin textures first and fall back to the ordinary set.
+
+Long runs poll for log rotations while waiting for date changes (`-StallSec 32` by default).
+When the hook finds a successor, `Sit-Heir` toggles `observe` off before `tag` and follows a country-specific AI tag.
+Pass the played tag explicitly for saves. The hook needs the project's heir records.
+
 ## Rules
 
 - **The screen is part of the run.** The game scripts click and read the screen at points measured on a 2560×1440
@@ -73,9 +101,7 @@ a whole 2560×1440 frame costs ~2k tokens to read; a subagent can read many shot
   while a VM run goes.
 - To see your own window on screen, make it a child of a vanilla window or of `ingame_hud` (a copy of
   `gui/ingame_hud.gui`); a free-standing top-level widget is not drawn.
-- **Interface scale:** only the run's own flow (menu, goals, lobby clicks, game and date detection) is checked at another
-  scale (×1.3, r1016_sc13). The screen steps (`-Shots`, `-Countries`, `ui:`: cards, budget tabs, `hoverlink`, `browse`)
-  click at points measured at 1 and miss — `Invoke-SandboxRun.ps1` gives such runs scale 1 unless `-GuiScale` is set.
+- Project screen macros measured at scale 1 may still miss at other scales. Use anchors or OCR.
 - The played country must be a country, not observer mode — GUI commands do not run in observer mode (checked
   16.10.2026, r1016_obs4: E&F's GUI money bridge delivered 0 in all 201 lines, against ~97 % nonzero when a country is
   played). So `-Observe` runs suit "how the game goes", not a mod's GUI-fed numbers. Console: `observe` toggles

@@ -78,8 +78,16 @@ def _anchor(v: str | None) -> tuple[float, float]:
 
 class Renderer:
     def __init__(self, si, lang: str = "english", stub: str = fit.SAMPLE, items: int = 3, hide_bound: bool = False,
-                 scale: float = 1.0, marks: bool = False):
+                 scale: float = 1.0, marks: bool = False, theme: str = "base"):
         self.si = si
+        skin = theme.removeprefix("gui_skin_")
+        if not skin.replace("_", "").isalnum():
+            raise ValueError(f"invalid skin: {theme}")
+        self.skins = []
+        if skin != "base":
+            for mod in reversed(si.mods):
+                self.skins.append(mod.path / "gfx/skins" / skin)
+                self.skins.extend(sorted(mod.path.glob(f"dlc/*/gfx/skins/{skin}")))
         self.scale = scale
         self.marks = marks  # outline the widgets with issues
         self.res = resolve.Resolver(si)
@@ -123,6 +131,12 @@ class Renderer:
 
     def texture(self, rel: str) -> Path | None:
         rel = rel.strip('"').replace("\\", "/")
+        if rel.startswith("gfx/interface/"):
+            for root in self.skins:
+                for key in (rel.removeprefix("gfx/interface/"), rel):
+                    path = root / key
+                    if path.is_file():
+                        return path
         for m in reversed(self.si.mods):
             p = m.path / rel
             if p.is_file():

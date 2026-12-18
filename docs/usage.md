@@ -289,6 +289,40 @@ v3 bench diff before after              # "changed 3.06% of the pixels, in the a
 v3 bench stop
 ```
 
+Run a full grid on an idle bench (one launch per combination):
+
+```
+v3 bench matrix --langs russian,english --themes base,ip4 --scales 1.0,1.3 --tag SWI --steps "shot hud; key f1; wait 2; shot panel"
+v3 bench start --language english --scale 1.3 --theme ip4
+v3 bench click-text "Budget"
+v3 bench do "hover 0.1 0.2 tl; wait 2; crop tip 0 0 600 400 tl"
+v3 bench stop
+```
+
+Use distinct shot names. Each row of `sheet.png` is one view, each column a session.
+`--save NAME` loads a save and `--crop x0,y0,x1,y1` crops all thumbnails.
+`report.json` records paths, step failures and frequent lines from `gui.log` and `error.log`.
+Check file counts for missing logs. `stop` uses the guest start timestamp and prints the same summary.
+`RunMinutes=0` skips the speed and pause toggles. `-WithGame` preserves guest settings and bindings.
+
+In `do` and matrix steps, `click-text Budget` and `hover-text Budget` require one matching label
+(Windows OCR on the host, ru-RU for Cyrillic, en-US otherwise). Use labels in the displayed language.
+For click, ctrlclick, hover, scroll, drag and crop, append `tl`, `tr`, `bl`, `br` or `bc` to scale from that anchor.
+Drag takes four window fractions. Crop takes four pixels on the 2560×1440 reference frame.
+Browse scales left-panel coordinates automatically. Check project macros separately.
+For offline previews, `v3 gui render FILE:LINE --theme ip4` and `v3 gui grid FILE:LINE --theme ip4`
+look for skin textures first and fall back to the ordinary set.
+
+Long runs poll for log rotations while waiting for date changes (`-StallSec 32` by default).
+When the hook finds a successor, `Sit-Heir` toggles `observe` off before `tag` and follows a country-specific AI tag.
+Pass the played tag explicitly for saves. The hook needs the project's heir records.
+
+For DDS compression, use `v3 gfx dds in.png out.dds --format bc7` or `--format dxt5`.
+Install texconv on PATH or in `%LOCALAPPDATA%/vic3tools/bin`. Without it the command warns and writes BGRA8.
+Set `comfy_input` under `[gfx]` in `vic3tools.toml` to use `vanilla_events/*.png` for event cards.
+The fallback is the game's event picture folder. Run `v3 lint --rules texture --no-tiger` on a mod
+to check literal GUI paths against the set, including DLC. This rule is opt-in.
+
 Each step takes ~30 s (PowerShell Direct, a task in the guest's session). Shots and steps are in `<cache>/bench/`.
 The game scripts are `bridge/game` of this repo (`run_vic3_sandbox.ps1`, `vic3_ui.ps1`); what a project adds (its
 mod's log lines, commands after loading, screens) is its `vic3_hooks.ps1`: `[bench] hooks = '<folder>'` in

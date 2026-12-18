@@ -25,6 +25,12 @@ def add_parsers(sub, common: argparse.ArgumentParser) -> None:
                    "(DLC skins); default: the host's")
     b.set_defaults(func=cmd_start)
 
+    for action in ("click-text", "hover-text"):
+        b = bsub.add_parser(action, help="target one visible label by Windows OCR")
+        b.add_argument("label")
+        b.add_argument("--json", action="store_true")
+        b.set_defaults(func=cmd_text)
+
     b = bsub.add_parser("do", help="vic3_ui.ps1 steps on the open game, after sending the changed mod files "
                         "(shot NAME; click FX FY; hover FX FY; wait S; key esc; console CMD …)")
     b.add_argument("steps")
@@ -85,6 +91,12 @@ def cmd_start(args, cfg) -> int:
     st = bench.start(cfg, [m.path for m in ms.mods[1:]], args.save, args.tag, scale=args.scale, language=args.language,
                      theme=args.theme)
     return _report(st, args.json)
+
+
+def cmd_text(args, cfg) -> int:
+    if ";" in args.label:
+        raise ValueError("a label cannot contain ';'")
+    return _report(bench.step(cfg, f"{args.bench_command} {args.label}"), args.json)
 
 
 def cmd_do(args, cfg) -> int:

@@ -86,6 +86,8 @@ def collect(si: SetIndex, mod_i: int, use_tiger: bool = True, refresh: bool = Fa
             notes.append(f"tiger skipped: {e}")
     names = files if files is not None else None
     for rel in sorted(names) if names is not None else rules.mod_files(mod, (".txt", ".gui", ".yml")):
+        if "texture" in only and rel.lower().endswith(".gui"):
+            out += rules.textures(ms, mod, rel)
         out += [r for r in rules.file_rules(mod, rel, project) if r.key.split(":")[0] in only or r.key.startswith(
             "rule:")]
     if "gui-type-ignored" in only:

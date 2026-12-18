@@ -22,7 +22,8 @@ def add_parsers(sub, common: argparse.ArgumentParser) -> None:
     p.add_argument("--key", help="only these report keys (comma-separated, globs: missing-*)")
     p.add_argument("--severity", choices=list(run.SEVERITY), default="untidy",
                    help="the least severity shown (default: untidy — tips left out)")
-    p.add_argument("--rules", default=",".join(rules.RULES), help="our rules to run (comma-separated)")
+    p.add_argument("--rules", default=",".join(rules.RULES),
+                   help="our rules to run (comma-separated, add texture for literal GUI paths)")
     p.add_argument("--langs", default="english,russian", help="languages for text-fit and loc-dead")
     p.add_argument("--no-tiger", action="store_true", help="our rules only (fast)")
     p.add_argument("--refresh", action="store_true", help="run tiger even if nothing changed since the last run")

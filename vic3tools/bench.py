@@ -56,7 +56,7 @@ def scripts_dir(cfg: paths.Config) -> Path:
 def _run(cfg: paths.Config, script: str, params: dict, content_load: Path | None = None, with_game: bool = False,
          start_save: str = "", name: str = "", timeout: int = 1800, scale: str = "", language: str = "",
          theme: str = "") -> Step:
-    sid = datetime.datetime.now().strftime("b%m%d_%H%M%S") + (f"_{name}" if name else "")
+    sid = datetime.datetime.now().strftime("b%m%d_%H%M%S_%f") + (f"_{name}" if name else "")
     out = bench_dir() / sid
     out.mkdir(parents=True, exist_ok=True)
     pj = out / "params.json"
@@ -105,13 +105,55 @@ def start(cfg: paths.Config, mods: list[Path] | None = None, save: str = "", tag
     if not save:
         params["NewGame"] = True
     cl = content_load_for(mods) if mods else None
-    return _run(cfg, "run_vic3_sandbox.ps1", params, cl, start_save=save, name="start", scale=scale, language=language,
-                theme=theme)
+    session = bench_dir() / "session.json"
+    st = _run(cfg, "run_vic3_sandbox.ps1", params, cl, start_save=save, name="start", scale=scale, language=language,
+              theme=theme)
+    if not st.code:
+        session.write_text(json.dumps({"start": st.id}), encoding="utf-8")
+    return st
 
 
 def step(cfg: paths.Config, do: str, name: str = "") -> Step:
     """``vic3_ui.ps1`` steps on the open game (changed mod files are sent first)."""
-    return _run(cfg, "vic3_ui.ps1", {"Do": do}, with_game=True, name=name)
+    import re
+    import shutil
+
+    from vic3tools import ocr
+
+    pending = []
+    shots = []
+    for action in do.split(";"):
+        match = re.fullmatch(r"(click|hover)-text\s+(.+)", action.strip(), re.I)
+        if not match:
+            pending.append(action)
+            continue
+        pending.append("shot __ocr")
+        st = _run(cfg, "vic3_ui.ps1", {"Do": ";".join(pending)}, with_game=True, name="ocr")
+        path = st.out / "__ocr.png"
+        if st.code or not path.is_file():
+            return Step(st.id, st.out, st.code or 1, st.log or "OCR screenshot missing")
+        shots.extend(p for p in st.shots if p != path)
+        lang = "ru-RU" if re.search("[А-Яа-яЁё]", match[2]) else "en-US"
+        words = ocr.read([path], lang=lang).get(path, [])
+        label = match[2].strip('"').casefold().split()
+        hits = []
+        for i in range(len(words)):
+            group = words[i:i + len(label)]
+            if group and [w.t.casefold() for w in group] == label and all(
+                    abs(w.mid - group[0].mid) <= group[0].h / 2 for w in group):
+                hits.append(group)
+        if len(hits) != 1:
+            return Step(st.id, st.out, 1, f"{match[2]}: {len(hits)} OCR matches, expected one")
+        first, last = hits[0][0], hits[0][-1]
+        with _pil()[0].open(path) as im:
+            x = (first.x + last.x + last.w) / (2 * im.width)
+            y = first.mid / im.height
+        pending = [f"{match[1]} {x:.6f} {y:.6f}"]
+    st = _run(cfg, "vic3_ui.ps1", {"Do": ";".join(pending)}, with_game=True, name=name)
+    for path in shots:
+        if not (st.out / path.name).exists():
+            shutil.copy2(path, st.out)
+    return st
 
 
 def profile(cfg: paths.Config, seconds: int = 60, speed: int = 5) -> tuple[list[Path], str]:
@@ -139,7 +181,17 @@ def profile(cfg: paths.Config, seconds: int = 60, speed: int = 5) -> tuple[list[
 
 
 def stop(cfg: paths.Config) -> Step:
-    return _run(cfg, "vic3_ui.ps1", {"Do": "close"}, with_game=True, name="stop")
+    import shutil
+
+    st = _run(cfg, "vic3_ui.ps1", {"Do": "close"}, with_game=True, name="stop")
+    session = bench_dir() / "session.json"
+    if session.exists() and not st.code:
+        first = bench_dir() / Path(json.loads(session.read_text(encoding="utf-8"))["start"]).name
+        for kind in ("errparts", "dbgparts"):
+            if (first / kind).is_dir():
+                shutil.copytree(first / kind, st.out / kind, dirs_exist_ok=True)
+        session.unlink()
+    return st
 
 
 # --- images ----------------------------------------------------------------------------------------------------------
@@ -219,6 +271,11 @@ def log_summary(out: Path) -> dict:
     result = {}
     for kind in ("gui", "error"):
         files = [p for p in out.glob(f"{kind}*.log") if re.fullmatch(fr"{kind}(?:\.\d+)?\.log", p.name)]
+        if kind == "error":
+            # The stop script also saves the last numbered files under their write ticks.
+            parts = list((out / "errparts").glob("*.log"))
+            if parts:
+                files = parts + [p for p in files if p.name == "error.log"]
         counts = Counter()
         for path in files:
             with path.open(encoding="utf-8-sig", errors="replace") as stream:
@@ -243,6 +300,7 @@ def matrix(cfg, mods, langs, themes, scales, steps, save="", tag="SWI", crop=Non
     for lang, theme, scale in product(langs, themes, scales):
         cell = dict(label=f"{lang} / {theme} / x{scale}", shots={}, errors=[])
         cells.append(cell)
+        first = last = None
         try:
             first = start(cfg, mods, save, tag, scale=scale, language=lang, theme=theme)
             if first.code:
@@ -252,16 +310,23 @@ def matrix(cfg, mods, langs, themes, scales, steps, save="", tag="SWI", crop=Non
                 cell["shots"] = {p.stem: str(p) for p in view.shots}
                 if view.code or not view.shots:
                     cell["errors"].append(view.log or "missing screenshots")
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             cell["errors"].append(str(exc))
         finally:
-            last = stop(cfg)
-            cell["logs"] = log_summary(last.out)
-            cell["out"] = str(last.out)
-            if last.code:
-                cell["errors"].append(last.log or "stop failed")
+            # A rejected start may mean someone else owns the open game.
+            if first and not first.code:
+                try:
+                    last = stop(cfg)
+                    if last.code:
+                        cell["errors"].append(last.log or "stop failed")
+                except (OSError, subprocess.SubprocessError) as exc:
+                    cell["errors"].append(str(exc))
+            if last or first:
+                out = (last or first).out
+                cell["logs"] = log_summary(out)
+                cell["out"] = str(out)
             (root / "report.json").write_text(json.dumps(cells, indent=2, ensure_ascii=False), encoding="utf-8")
-        if last.code:
+        if not last or last.code:
             break
 
     rows = sorted({key for cell in cells for key in cell["shots"]}) or ["no shots"]

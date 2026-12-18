@@ -178,6 +178,9 @@ def cmd_doctor(args, cfg: paths.Config) -> int:
         db = glossary.db_path(version)
         checks.append(("glossary", db.is_file(), t("doctor_glossary", version=version, path=db) if db.is_file()
                        else t("doctor_glossary_missing", version=version)))
+    from vic3tools.gfx.dds import texconv
+
+    checks.append(("texconv", True, f"texconv: {texconv() or 'optional, using BGRA8'}"))
     tiger = tiger_path()
     checks.append(("tiger", tiger.is_file(), t("doctor_tiger", path=tiger) if tiger.is_file()
                    else t("doctor_tiger_missing", path=tiger)))

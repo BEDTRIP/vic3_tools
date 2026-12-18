@@ -8,11 +8,13 @@ Steps (';'-separated, run in order):
     shot <name>             screenshot of the window into <OutDir>\<name>.png
     click <fx> <fy> [anchor] left click at a fraction of the window (2560x1440 measured); an anchor (tl, tr, bl, br, bc)
                             moves it by the interface scale (Scale-Px)
-    ctrlclick <fx> <fy>     the same with Ctrl held
+    ctrlclick <fx> <fy> [anchor]     the same with Ctrl held
     observe [TAG]           observer mode (nobody plays, the AI runs every country); with a tag -- observing it:
                             its top bar, panels and tooltips as its player sees them (Observe-Country)
-    hover <fx> <fy>         move the mouse there (a tooltip opens after ~1 s)
-    scroll <fx> <fy> <n>    mouse wheel there, n notches (negative = down)
+    hover <fx> <fy> [anchor]         move the mouse there (a tooltip opens after ~1 s)
+    scroll <fx> <fy> <n> [anchor]    mouse wheel there, n notches (negative = down)
+    drag <fx> <fy> <tx> <ty> [anchor]
+    crop <name> <x0> <y0> <x1> <y1> [anchor]  pixels at 2560x1440
     wait <sec>              sleep
     key <name>              esc | space | enter | f1..f9 | 1..5 (game speed) | tilde (the console key) (scan codes)
     console <command>       a console command (debug_mode), e.g. "console tag GBR"
@@ -62,9 +64,9 @@ foreach ($step in ($Do -split ';' | ForEach-Object { $_.Trim() } | Where-Object 
     switch ($cmd) {
         "shot"    { Focus-Game $p; Start-Sleep -Milliseconds 300; Shot $p ($rest + ".png") }
         "click"   { $xy = $rest -split '\s+'; Click-Window $p ([double]$xy[0]) ([double]$xy[1]) $(if ($xy.Count -gt 2) { $xy[2] }) }
-        "ctrlclick" { $xy = $rest -split '\s+'; Ctrl-Click-Window $p ([double]$xy[0]) ([double]$xy[1]) }
+        "ctrlclick" { $xy = $rest -split '\s+'; Ctrl-Click-Window $p ([double]$xy[0]) ([double]$xy[1]) $xy[2] }
         "observe" { Observe-Country $p $rest.Trim() }
-        "hover"   { $xy = $rest -split '\s+'; Hover-Window $p ([double]$xy[0]) ([double]$xy[1]) }
+        "hover"   { $xy = $rest -split '\s+'; Hover-Window $p ([double]$xy[0]) ([double]$xy[1]) $xy[2] }
         # hoverlink <n> <fy>: the n-th underlined link of the pinned tooltip, found by its look (5.10); not found --
         # the fixed row fy (the old way)
         "hoverlink" {
@@ -72,7 +74,11 @@ foreach ($step in ($Do -split ';' | ForEach-Object { $_.Trim() } | Where-Object 
             if ($at) { Hover-Window $p $at[0] $at[1]; if ($at[2] -ne 7) { Log "links: $($at[2]) found (7 expected)" } }
             else { Hover-Window $p 0.03 ([double]$xy[1]) }
         }
-        "scroll"  { $xy = $rest -split '\s+'; Scroll-Window $p ([double]$xy[0]) ([double]$xy[1]) ([int]$xy[2]) }
+        "drag" {
+            $xy = $rest -split '\s+'
+            Drag-Window $p ([double]$xy[0]) ([double]$xy[1]) ([double]$xy[2]) ([double]$xy[3]) $xy[4]
+        }
+        "scroll"  { $xy = $rest -split '\s+'; Scroll-Window $p ([double]$xy[0]) ([double]$xy[1]) ([int]$xy[2]) $xy[3] }
         "wait"    { Start-Sleep -Milliseconds ([int]([double]$rest * 1000)) }
         "key"     { $k = $Keys[$rest]; Send-Key ([byte]$k[0]) ([byte]$k[1]) }
         "console" { Console-Cmd $p $rest }
@@ -134,38 +140,42 @@ foreach ($step in ($Do -split ';' | ForEach-Object { $_.Trim() } | Where-Object 
             # the panel's title bar is remembered; before every click and drag it must be the same -- the user
             # closed the panel once and the drags went on over the map (4.10)
             Hover-Window $p 0.75 0.55; Start-Sleep -Milliseconds 700
-            $title = Region-Sig $p 130 540 95 175
-            $same = { (Region-Sig $p 130 540 95 175) -eq $title }
+            # Panel width and header scale from top left. The track ends at the bottom edge.
+            # Detected row/drag Y values are already in screen fractions.
+            $s = $script:UiScale
+            $track = 0.2375 * $s
+            $title = Region-Sig $p (130 * $s) (540 * $s) (95 * $s) (175 * $s)
+            $same = { (Region-Sig $p (130 * $s) (540 * $s) (95 * $s) (175 * $s)) -eq $title }
             # to the top: the thumb dragged above the track
-            $th = Find-Thumb $p 608 280 1435
-            if ($th) { Drag-Window $p 0.2375 (($th[0] + $th[1]) / 2) 0.2375 0.15 }
+            $th = Find-Thumb $p (608 * $s) (280 * $s) 1435
+            if ($th) { Drag-Window $p $track (($th[0] + $th[1]) / 2) $track (0.15 * $s) }
             Hover-Window $p 0.75 0.55; Start-Sleep -Milliseconds 700
             $last = ""; $fac = 0.85
             for ($pg = 1; $pg -le $max; $pg++) {
                 $skip = @()
                 for ($k = 0; $k -lt 10; $k++) {
-                    $f = @(Find-Collapsed $p 50 92 300 1430 | Where-Object { $y = $_; -not ($skip | Where-Object { [Math]::Abs($_ - $y) -lt 0.004 }) })
+                    $f = @(Find-Collapsed $p (50 * $s) (92 * $s) (300 * $s) 1430 | Where-Object { $y = $_; -not ($skip | Where-Object { [Math]::Abs($_ - $y) -lt 0.004 }) })
                     if ($f.Count -eq 0) { break }
                     if (-not (& $same)) { Log "browse: the panel changed - stopping"; $pg = $max + 1; break }
                     Log ("browse: expanding the section at y {0:N4}" -f $f[0])
-                    Click-Window $p 0.06 $f[0]; Start-Sleep -Milliseconds 900; Hover-Window $p 0.75 0.55; Start-Sleep -Milliseconds 500
-                    $after = @(Find-Collapsed $p 50 92 300 1430)
+                    Click-Window $p (0.06 * $s) $f[0]; Start-Sleep -Milliseconds 900; Hover-Window $p 0.75 0.55; Start-Sleep -Milliseconds 500
+                    $after = @(Find-Collapsed $p (50 * $s) (92 * $s) (300 * $s) 1430)
                     if ($after | Where-Object { [Math]::Abs($_ - $f[0]) -lt 0.004 }) { $skip += $f[0]; Log "browse: it stays collapsed - skipped" }
                 }
                 if ($pg -gt $max) { break }
                 if (-not (& $same)) { Log "browse: the panel changed - stopping"; break }
-                $sig = Region-Sig $p 60 600 300 1430
+                $sig = Region-Sig $p (60 * $s) (600 * $s) (300 * $s) 1430
                 if ($sig -eq $last) { Log "browse: the end at page $pg"; break }
                 $last = $sig
-                Shot-Region $p ("{0}_{1:D2}.png" -f $name, $pg) 0 0 640 1440
+                Shot-Region $p ("{0}_{1:D2}.png" -f $name, $pg) 0 0 (640 * $s) 1440
                 # a page down: the thumb dragged by 85% of its height (its height is the visible share)
-                $th = Find-Thumb $p 608 280 1435
+                $th = Find-Thumb $p (608 * $s) (280 * $s) 1435
                 if (-not $th) { Log "browse: no scrollbar - one page"; break }
                 # the step adapts: the content's real shift (row profiles before / after) against 85% of the view
-                $before = Row-Profile $p 70 580 310 1420
-                $mid = ($th[0] + $th[1]) / 2; Drag-Window $p 0.2375 $mid 0.2375 ([Math]::Min(0.995, $mid + $fac * ($th[1] - $th[0])))
+                $before = Row-Profile $p (70 * $s) (580 * $s) (310 * $s) 1420
+                $mid = ($th[0] + $th[1]) / 2; Drag-Window $p $track $mid $track ([Math]::Min(0.995, $mid + $fac * ($th[1] - $th[0])))
                 Hover-Window $p 0.75 0.55; Start-Sleep -Milliseconds 700
-                $after = Row-Profile $p 70 580 310 1420
+                $after = Row-Profile $p (70 * $s) (580 * $s) (310 * $s) 1420
                 $sh = Profile-Shift $before $after; $d = $sh[0]; $q = $sh[1]; $n = [int]($before.Length / 6)
                 if ($q -ge 1.5 -and $d -gt 20) { $fac = $fac * [Math]::Max(0.5, [Math]::Min(2.0, 0.85 * $n / $d)) }
                 elseif ($q -ge 1.5) { $fac = $fac * 2 }
@@ -187,7 +197,7 @@ foreach ($step in ($Do -split ';' | ForEach-Object { $_.Trim() } | Where-Object 
         "crop"    {
             # "crop <name> <x0> <y0> <x1> <y1>" -- a region shot, pixels of 2560x1440
             $xy = $rest -split '\s+'; Focus-Game $p; Start-Sleep -Milliseconds 300
-            Shot-Region $p ($xy[0] + ".png") ([int]$xy[1]) ([int]$xy[2]) ([int]$xy[3]) ([int]$xy[4])
+            Shot-Region $p ($xy[0] + ".png") ([int]$xy[1]) ([int]$xy[2]) ([int]$xy[3]) ([int]$xy[4]) $xy[5]
         }
         "census"  {
             # П.15 (4.10, the user: no paging the census -- sort, filter, open a row): "census <name> [sort <column>]

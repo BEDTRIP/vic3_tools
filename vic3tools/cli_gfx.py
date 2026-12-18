@@ -62,6 +62,7 @@ def add_parsers(sub) -> None:
     s.add_argument("src", type=Path)
     s.add_argument("dst", type=Path)
     s.add_argument("--size", help="WxH (fit, keeping the aspect)")
+    s.add_argument("--format", choices=("bgra8", "bc7", "dxt5"), default="bgra8")
     s.add_argument("--no-mips", action="store_true")
     s.set_defaults(func=cmd_dds)
 
@@ -84,8 +85,14 @@ def cmd_new(args, cfg=None) -> int:
     if not samples:
         folder = _game(cfg) / KINDS[args.kind]["folder"]
         files = sorted(folder.glob("*.dds")) if folder.is_dir() else []
+        if args.kind == "event":
+            base = (cfg or paths.load_config()).get("gfx", "comfy_input")
+            stills = sorted((Path(base) / "vanilla_events").glob("*.png")) if base else []
+            files = stills or sorted(folder.glob("*.png")) or files
         step = max(1, len(files) // 6)
-        samples = [str(f.relative_to(_game(cfg))).replace("\\", "/") for f in files[::step][:6]]
+        game = _game(cfg)
+        samples = [f.relative_to(game).as_posix() if f.is_relative_to(game) else "abs:" + f.resolve().as_posix()
+                   for f in files[::step][:6]]
     card = Card.new(args.target, args.kind, prompt=args.prompt, samples=samples)
     print(card.save(args.card))
     return 0
@@ -179,8 +186,12 @@ def cmd_check(args, cfg=None) -> int:
                     pass
         common = sizes.most_common(1)[0][0] if sizes else None
         notes = []
-        if not i.vanilla_like:
-            notes.append(f"vanilla is BGRA8 with mips, this is {i.format} mips={i.mips}")
+        from vic3tools.gfx.cards import KINDS
+
+        single = any(not kind["mips"] and Path(f).parent.as_posix().endswith(kind["folder"])
+                     for kind in KINDS.values())
+        if i.format != "BGRA8" or (i.mips == 1) != single:
+            notes.append(f"expected BGRA8 mips={not single}, this is {i.format} mips={i.mips}")
         if common and (i.width, i.height) not in sizes:
             notes.append(f"size {i.width}x{i.height}: vanilla here is {common[0]}x{common[1]} ({sizes[common]} of "
                          f"{sum(sizes.values())})")
@@ -195,11 +206,15 @@ def cmd_dds(args, cfg=None) -> int:
     from vic3tools.gfx import dds
     from vic3tools.gfx.cards import fit
 
-    img = Image.open(args.src)
+    img = Image.open(args.src).convert("RGBA")
     if args.size:
         w, h = (int(x) for x in args.size.lower().split("x"))
-        img = fit(img, (w, h), opaque=img.mode != "RGBA")
-    dds.write(img, args.dst, mips=not args.no_mips)
+        img = fit(img, (w, h), opaque=img.getextrema()[3][0] == 255)
+    fmt = getattr(args, "format", "bgra8")
+    if fmt == "bgra8" or not dds.compress(img, args.dst, fmt, not args.no_mips):
+        if fmt != "bgra8":
+            print("texconv unavailable, writing BGRA8", file=sys.stderr)
+        dds.write(img, args.dst, mips=not args.no_mips)
     i = dds.info(args.dst)
     print(f"{args.dst}  {i.width}x{i.height} {i.format} mips={i.mips}")
     return 0
