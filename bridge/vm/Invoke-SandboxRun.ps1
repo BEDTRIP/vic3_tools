@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Runs a game run script inside the sandbox VM and brings its output back to the host.
 
@@ -43,6 +43,9 @@ param(
     [string]$ContentLoad = "",
     [string]$StartSave = "",
     [switch]$FetchSaves,
+    # when > 0, snapshot autosaves in the guest every N in-game years (plus starting and final save)
+    # into a dedicated guest folder as save_<YYYY>.v3, fetched into -OutDir\saves with -FetchSaves
+    [int]$SnapshotEveryYears = 0,
     # a step on a game left open (run_vic3_sandbox.ps1 -KeepOpen): -Script vic3_ui.ps1; changed mod files still travel
     [switch]$WithGame,
     # the guest's interface scale (GUI.scale) and language (l_english, l_russian…) instead of the host's; a run with screen
@@ -115,10 +118,12 @@ try {
     $GuestDocs = $ready.docs
 
     # 2. scripts
-    Invoke-Command -Session $session -ScriptBlock { param($g, $id)
-        Remove-Item "$g\run", "$g\runs\$id" -Recurse -Force -ErrorAction SilentlyContinue
+    $SnapDir = "$Guest\save_snapshots\$RunId"
+    Invoke-Command -Session $session -ScriptBlock { param($g, $id, $snapDir, $snapEvery)
+        Remove-Item "$g\run", "$g\runs\$id", $snapDir -Recurse -Force -ErrorAction SilentlyContinue
         New-Item -ItemType Directory -Force "$g\run", "$g\mods", "$g\runs\$id" | Out-Null
-    } -ArgumentList $Guest, $RunId
+        if ($snapEvery -gt 0) { New-Item -ItemType Directory -Force $snapDir | Out-Null }
+    } -ArgumentList $Guest, $RunId, $SnapDir, $SnapshotEveryYears
     foreach ($f in Get-ChildItem $ScriptDir -Filter *.ps1) { Copy-Item $f.FullName "$Guest\run\" -ToSession $session }
     Say "scripts: $((Get-ChildItem $ScriptDir -Filter *.ps1).Count) files from $ScriptDir"
     if ($HooksDir) {
@@ -230,12 +235,36 @@ try {
     }
 
     # 4. start save
+    $snapAnchorYear = $null
     if ($StartSave) {
         $s = Join-Path $HostDocs "save games\$StartSave"
         if (-not (Test-Path $s)) { throw "no save on the host: $s" }
         Invoke-Command -Session $session -ScriptBlock { param($d) New-Item -ItemType Directory -Force $d | Out-Null } -ArgumentList (Join-Path $GuestDocs "save games")
         Copy-Item $s (Join-Path $GuestDocs "save games\$StartSave") -ToSession $session
         Say "save: $StartSave"
+        if ($SnapshotEveryYears -gt 0) {
+            $initSnap = Invoke-Command -Session $session -ScriptBlock { param($savePath, $snapDir)
+                try {
+                    $fs = [IO.File]::Open($savePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                    try {
+                        $buf = New-Object byte[] 1024
+                        $n = $fs.Read($buf, 0, $buf.Length)
+                    } finally { $fs.Dispose() }
+                    $txt = [Text.Encoding]::ASCII.GetString($buf, 0, $n)
+                    if ($txt -match 'game_date=(\d{4})\.(\d{1,2})\.(\d{1,2})') {
+                        $yr = [int]$Matches[1]
+                        $name = "save_{0:D4}.v3" -f $yr
+                        Copy-Item -LiteralPath $savePath -Destination (Join-Path $snapDir $name) -Force
+                        return @{ year = $yr; name = $name; date = "$($Matches[1]).$($Matches[2]).$($Matches[3])" }
+                    }
+                } catch {}
+                return $null
+            } -ArgumentList (Join-Path $GuestDocs "save games\$StartSave"), $SnapDir
+            if ($initSnap) {
+                $snapAnchorYear = [int]$initSnap.year
+                Say "snapshot (start): $($initSnap.name) ($($initSnap.date))"
+            }
+        }
     }
 
     # 5. start in the console session
@@ -275,19 +304,98 @@ Set-Content "$dir\exit.txt" $code
     $code = $null
     while ($null -eq $code) {
         Start-Sleep 10
-        $r = Invoke-Command -Session $session -ScriptBlock { param($dir, $from)
+        $r = Invoke-Command -Session $session -ScriptBlock { param($dir, $from, $docs, $startedAt, $snapDir, $snapEvery, $anchorYear)
             $lines = @(if (Test-Path "$dir\stdout.txt") { Get-Content "$dir\stdout.txt" -Encoding UTF8 })
             $exit = ""
             if (Test-Path "$dir\exit.txt") { $exit = "$(Get-Content "$dir\exit.txt" -Raw)".Trim() }
-            @{ lines = [string[]]@($lines | Select-Object -Skip $from); n = $lines.Count; exit = $exit }
-        } -ArgumentList "$Guest\runs\$RunId", $seen
+            $newSnaps = @()
+            if ($snapEvery -gt 0 -and (Test-Path -LiteralPath $snapDir)) {
+                $now = Get-Date
+                $saveFiles = @(Get-ChildItem (Join-Path $docs "save games") -Filter "*.v3" -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.LastWriteTime -gt $startedAt -and $_.Name -ne "sandbox_start.v3" -and ($now - $_.LastWriteTime).TotalSeconds -ge 3 } |
+                    Sort-Object LastWriteTime)
+                foreach ($sf in $saveFiles) {
+                    try {
+                        $fs = [IO.File]::Open($sf.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                        try {
+                            $buf = New-Object byte[] 1024
+                            $rd = $fs.Read($buf, 0, $buf.Length)
+                        } finally { $fs.Dispose() }
+                        $txt = [Text.Encoding]::ASCII.GetString($buf, 0, $rd)
+                        if ($txt -match 'game_date=(\d{4})\.(\d{1,2})\.(\d{1,2})') {
+                            $yr = [int]$Matches[1]
+                            if ($null -eq $anchorYear) { $anchorYear = $yr }
+                            if ((($yr - $anchorYear) % $snapEvery) -eq 0) {
+                                $name = "save_{0:D4}.v3" -f $yr
+                                $dst = Join-Path $snapDir $name
+                                if (-not (Test-Path -LiteralPath $dst)) {
+                                    Copy-Item -LiteralPath $sf.FullName -Destination $dst -Force
+                                    $newSnaps += "$name ($($Matches[1]).$($Matches[2]).$($Matches[3]))"
+                                }
+                            }
+                        }
+                    } catch {}
+                }
+            }
+            @{ lines = [string[]]@($lines | Select-Object -Skip $from); n = $lines.Count; exit = $exit; anchorYear = $anchorYear; newSnaps = [string[]]$newSnaps }
+        } -ArgumentList "$Guest\runs\$RunId", $seen, $GuestDocs, $started, $SnapDir, $SnapshotEveryYears, $snapAnchorYear
         $r.lines | ForEach-Object { Write-Host $_ }
         $seen = $r.n
+        if ($null -ne $r.anchorYear) { $snapAnchorYear = [int]$r.anchorYear }
+        foreach ($sn in @($r.newSnaps)) { Say "snapshot: $sn" }
         if ("$($r.exit)" -match '^-?\d+$') { $code = [int]"$($r.exit)" }
         elseif ((Get-Date) -gt $deadline) {
             Invoke-Command -Session $session -ScriptBlock { Stop-ScheduledTask "vic3_run"; Get-Process victoria3 -ErrorAction SilentlyContinue | Stop-Process -Force }
             throw "the run took more than $TimeoutMinutes min - stopped"
         }
+    }
+    if ($SnapshotEveryYears -gt 0) {
+        $finalSnap = Invoke-Command -Session $session -ScriptBlock { param($docs, $startedAt, $snapDir)
+            if (-not (Test-Path -LiteralPath $snapDir)) { return $null }
+            $readDate = {
+                param($p)
+                try {
+                    $fs = [IO.File]::Open($p, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                    try {
+                        $buf = New-Object byte[] 1024
+                        $rd = $fs.Read($buf, 0, $buf.Length)
+                    } finally { $fs.Dispose() }
+                    $txt = [Text.Encoding]::ASCII.GetString($buf, 0, $rd)
+                    if ($txt -match 'game_date=(\d{4})\.(\d{1,2})\.(\d{1,2})') {
+                        return @{
+                            year = [int]$Matches[1]
+                            key = ([int]$Matches[1] * 10000) + ([int]$Matches[2] * 100) + [int]$Matches[3]
+                            date = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+                        }
+                    }
+                } catch {}
+                return $null
+            }
+            $best = $null
+            $saveFiles = @(Get-ChildItem (Join-Path $docs "save games") -Filter "*.v3" -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTime -gt $startedAt -and $_.Name -ne "sandbox_start.v3" })
+            foreach ($sf in $saveFiles) {
+                $d = & $readDate $sf.FullName
+                if (-not $d) { continue }
+                if (-not $best -or $d.key -gt $best.key -or ($d.key -eq $best.key -and $sf.LastWriteTime -gt $best.mtime)) {
+                    $best = @{ path = $sf.FullName; year = $d.year; key = $d.key; date = $d.date; mtime = $sf.LastWriteTime }
+                }
+            }
+            if (-not $best) { return $null }
+            $name = "save_{0:D4}.v3" -f $best.year
+            $dst = Join-Path $snapDir $name
+            $shouldCopy = $true
+            if (Test-Path -LiteralPath $dst) {
+                $cur = & $readDate $dst
+                if ($cur -and $cur.key -ge $best.key) { $shouldCopy = $false }
+            }
+            if ($shouldCopy) {
+                Copy-Item -LiteralPath $best.path -Destination $dst -Force
+                return "$name ($($best.date))"
+            }
+            return $null
+        } -ArgumentList $GuestDocs, $started, $SnapDir
+        if ($finalSnap) { Say "snapshot (final): $finalSnap" }
     }
     # the guest's own stdout.txt / exit.txt / job.json stay there: the output was printed above, and a caller (the
     # PC bridge) may keep its own stdout.txt and exit.txt in -OutDir
@@ -296,14 +404,27 @@ Set-Content "$dir\exit.txt" $code
     } -ArgumentList "$Guest\runs\$RunId"
     foreach ($i in $items) { Copy-Item $i $OutDir -Recurse -Force -FromSession $session }
     if ($FetchSaves) {
-        $saves = Invoke-Command -Session $session -ScriptBlock { param($d, $t)
+        $saves = @(Invoke-Command -Session $session -ScriptBlock { param($d, $t)
             Get-ChildItem (Join-Path $d "save games") -File -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt $t | ForEach-Object FullName
-        } -ArgumentList $GuestDocs, $started
-        if ($saves) {
+        } -ArgumentList $GuestDocs, $started)
+        $snaps = @()
+        if ($SnapshotEveryYears -gt 0) {
+            $snaps = @(Invoke-Command -Session $session -ScriptBlock { param($sd)
+                if (Test-Path -LiteralPath $sd) {
+                    Get-ChildItem -LiteralPath $sd -Filter "save_*.v3" -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object FullName
+                }
+            } -ArgumentList $SnapDir)
+        }
+        if ($saves.Count -or $snaps.Count) {
             New-Item -ItemType Directory -Force (Join-Path $OutDir "saves") | Out-Null
             foreach ($s in $saves) { Copy-Item $s (Join-Path $OutDir "saves") -FromSession $session }
+            foreach ($sn in $snaps) { Copy-Item $sn (Join-Path $OutDir "saves") -FromSession $session }
         }
-        Say "saves fetched: $(@($saves).Count)"
+        if ($SnapshotEveryYears -gt 0) {
+            Say "saves fetched: $($saves.Count) + $($snaps.Count) periodic snapshots"
+        } else {
+            Say "saves fetched: $($saves.Count)"
+        }
     }
     Say "run $RunId finished, exit $code; output in $OutDir"
     exit $code
