@@ -42,6 +42,8 @@ param(
     # content_load.json to run with; default: the host's (the mods the launcher started last)
     [string]$ContentLoad = "",
     [string]$StartSave = "",
+    # optional directory of *.txt console run scripts copied to guest Documents\...\run\ (cleared first)
+    [string]$RunScriptsDir = "",
     [switch]$FetchSaves,
     # when > 0, snapshot autosaves in the guest every N in-game years (plus starting and final save)
     # into a dedicated guest folder as save_<YYYY>.v3, fetched into -OutDir\saves with -FetchSaves
@@ -265,6 +267,19 @@ try {
                 Say "snapshot (start): $($initSnap.name) ($($initSnap.date))"
             }
         }
+    }
+
+    # 4b. console run scripts (Documents\Paradox Interactive\Victoria 3\run\*.txt)
+    if ($RunScriptsDir) {
+        if (-not (Test-Path -LiteralPath $RunScriptsDir)) { throw "RunScriptsDir not found: $RunScriptsDir" }
+        $guestRunDir = Join-Path $GuestDocs "run"
+        Invoke-Command -Session $session -ScriptBlock { param($d)
+            Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $d | Out-Null
+        } -ArgumentList $guestRunDir
+        $txtFiles = @(Get-ChildItem -LiteralPath $RunScriptsDir -Filter "*.txt" -File)
+        foreach ($rf in $txtFiles) { Copy-Item -LiteralPath $rf.FullName -Destination "$guestRunDir\" -ToSession $session }
+        Say "run scripts: $($txtFiles.Count) files copied to $guestRunDir"
     }
 
     # 5. start in the console session
